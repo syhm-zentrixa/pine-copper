@@ -5,6 +5,17 @@ import type { VideoSource } from '../services/types';
 import { useLanguage } from '../i18n';
 
 type PlaybackSettings = { volume: number; muted: boolean; rate: number };
+type SafariVideo = HTMLVideoElement & {
+  webkitPresentationMode?: string;
+  webkitSetPresentationMode?: (mode: string) => void;
+};
+
+function isPictureInPicture(video: SafariVideo) {
+  return (
+    video.webkitPresentationMode === 'picture-in-picture' ||
+    document.pictureInPictureElement === video
+  );
+}
 
 export default function MediaPlayer({
   source,
@@ -24,15 +35,31 @@ export default function MediaPlayer({
   onRetry: () => void;
 }) {
   const settings = useRef<PlaybackSettings>({ volume: 1, muted: false, rate: 1 });
-  const sources = nextSource && nextSource.id !== source.id ? [source, nextSource] : [source];
+  // Safari may enter PiP through system controls without notifying the page first.
+  const [pinnedKey, setPinnedKey] = useState<string | undefined>(() =>
+    typeof (document.createElement('video') as SafariVideo).webkitSetPresentationMode === 'function'
+      ? 'primary'
+      : undefined,
+  );
+  const activeKey = pinnedKey ?? source.id;
+  const sources = [{ key: activeKey, source, active: true }];
+  if (nextSource && nextSource.id !== source.id)
+    sources.push({
+      key: pinnedKey ? `preload:${nextSource.id}` : nextSource.id,
+      source: nextSource,
+      active: false,
+    });
   return (
     <div className="media-shell">
       {sources.map((item) => (
         <VideoSlot
-          key={item.id}
-          source={item}
+          key={item.key}
+          source={item.source}
+          nextSource={item.active ? nextSource : undefined}
           poster={poster}
-          active={item.id === source.id}
+          active={item.active}
+          keepVideo={!!pinnedKey}
+          onPin={() => setPinnedKey(activeKey)}
           autoStart={autoStart}
           settings={settings}
           onNearEnd={onNearEnd}
@@ -46,8 +73,11 @@ export default function MediaPlayer({
 
 function VideoSlot({
   source,
+  nextSource,
   poster,
   active,
+  keepVideo,
+  onPin,
   autoStart,
   settings,
   onNearEnd,
@@ -55,8 +85,11 @@ function VideoSlot({
   onRetry,
 }: {
   source: VideoSource;
+  nextSource?: VideoSource;
   poster: string;
   active: boolean;
+  keepVideo: boolean;
+  onPin: () => void;
   autoStart: boolean;
   settings: { current: PlaybackSettings };
   onNearEnd: () => void;
@@ -70,6 +103,25 @@ function VideoSlot({
   // The callbacks track the active slot without reloading its buffered source.
   const playback = useRef({ active, autoStart });
   playback.current = { active, autoStart };
+  const presentation = useRef({ active, onPin });
+  presentation.current = { active, onPin };
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const pin = () => {
+      if (presentation.current.active && isPictureInPicture(video)) presentation.current.onPin();
+    };
+    video.addEventListener('enterpictureinpicture', pin);
+    video.addEventListener('webkitpresentationmodechanged', pin);
+    return () => {
+      video.removeEventListener('enterpictureinpicture', pin);
+      video.removeEventListener('webkitpresentationmodechanged', pin);
+      // Only release the video when leaving the player, never between episodes.
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, []);
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -105,7 +157,17 @@ function VideoSlot({
         hls.on(Hls.Events.ERROR, (_, data) => {
           if (data.fatal) failed();
         });
-      } else video!.src = mediaUrl(source.url);
+      } else {
+        const url = mediaUrl(source.url);
+        // ended may already have switched the native video synchronously.
+        if (video!.getAttribute('src') !== url) video!.src = url;
+        else if (video!.readyState >= 2) {
+          loaded();
+          ready();
+        }
+        if (playback.current.active && playback.current.autoStart)
+          void video!.play().catch(() => {});
+      }
     }
     void load().catch(failed);
     return () => {
@@ -115,9 +177,6 @@ function VideoSlot({
       video.removeEventListener('loadeddata', loaded);
       video.removeEventListener('error', failed);
       hls?.destroy();
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
     };
   }, [source.id, source.url]);
   useEffect(() => {
@@ -163,7 +222,22 @@ function VideoSlot({
             onNearEnd();
         }}
         onEnded={() => {
-          if (active) onEnded();
+          if (!active) return;
+          const video = videoRef.current;
+          if (video && (keepVideo || isPictureInPicture(video))) {
+            onPin();
+            // Keep the native PiP session alive inside the ended event, rather
+            // than waiting for a route change and a new media element.
+            if (
+              nextSource &&
+              (!/\.m3u8(?:\?|$)/i.test(nextSource.url) ||
+                video.canPlayType('application/vnd.apple.mpegurl'))
+            ) {
+              video.src = mediaUrl(nextSource.url);
+              void video.play().catch(() => {});
+            }
+          }
+          onEnded();
         }}
         aria-label={active ? `${t('Playing episode')} ${source.number}` : undefined}
       />

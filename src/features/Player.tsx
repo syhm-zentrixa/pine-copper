@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronLeft, ChevronRight, ListVideo, LockKeyhole } from 'lucide-react';
@@ -36,6 +36,10 @@ export default function Player() {
     staleTime: 30_000,
     retry: false,
   });
+  const lastSource = useRef<{ dramaId: string; source: VideoSource } | undefined>(undefined);
+  if (source.data) lastSource.current = { dramaId: id, source: source.data };
+  const playbackSource =
+    source.data || (lastSource.current?.dramaId === id ? lastSource.current.source : undefined);
   const index = drama?.episodes.findIndex((item) => item.id === episode?.id) ?? -1;
   useEffect(() => {
     if (index >= 0) setRange(Math.floor(index / 30));
@@ -75,34 +79,43 @@ export default function Player() {
           <div className="watch-layout">
             <section className="watch-stage" aria-label="Trình phát phim">
               {episode?.available ? (
-                source.isPending ? (
-                  <div className="media-shell">
-                    <div className="media-loading" role="status" aria-label="Đang tải nguồn phát">
-                      <span className="spinner" />
-                    </div>
-                  </div>
-                ) : source.isError ? (
-                  <div className="media-shell">
-                    <ErrorState error={source.error} retry={() => setRefresh((v) => v + 1)} />
-                  </div>
-                ) : (
-                  source.data && (
+                <div style={{ position: 'relative' }}>
+                  {playbackSource ? (
                     <MediaPlayer
                       key={id}
-                      source={source.data}
+                      source={playbackSource}
                       nextSource={
-                        autoNext && preloadEpisode === episode.id ? nextSource.data : undefined
+                        autoNext &&
+                        preloadEpisode === episode.id &&
+                        playbackSource.id === episode.id
+                          ? nextSource.data
+                          : undefined
                       }
                       poster={drama.cover}
-                      autoStart={!!params.get('episode')}
-                      onNearEnd={() => setPreloadEpisode(episode.id)}
+                      autoStart={!!params.get('episode') && playbackSource.id === episode.id}
+                      onNearEnd={() => {
+                        if (playbackSource.id === episode.id) setPreloadEpisode(episode.id);
+                      }}
                       onEnded={() => {
-                        if (autoNext && next) changeEpisode(next.id);
+                        if (autoNext && next && playbackSource.id === episode.id)
+                          changeEpisode(next.id);
                       }}
                       onRetry={() => setRefresh((v) => v + 1)}
                     />
-                  )
-                )
+                  ) : (
+                    <div className="media-shell" />
+                  )}
+                  {source.isPending && (
+                    <div className="media-loading" role="status" aria-label="Đang tải nguồn phát">
+                      <span className="spinner" />
+                    </div>
+                  )}
+                  {source.isError && (
+                    <div className="media-error">
+                      <ErrorState error={source.error} retry={() => setRefresh((v) => v + 1)} />
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="media-shell">
                   <p className="unavailable">{t('This episode is locked')}</p>
