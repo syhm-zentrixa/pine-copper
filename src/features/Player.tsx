@@ -14,6 +14,7 @@ export default function Player() {
   const [refresh, setRefresh] = useState(0);
   const [range, setRange] = useState(0);
   const [autoNext, setAutoNext] = useState(true);
+  const [preloadEpisode, setPreloadEpisode] = useState('');
   const detail = useQuery({
     queryKey: ['detail', id],
     queryFn: ({ signal }) => api<Detail>(`dramas/${encodeURIComponent(id)}`, signal),
@@ -44,7 +45,17 @@ export default function Player() {
     .reverse()
     .find((item) => item.available);
   const next = drama?.episodes.slice(index + 1).find((item) => item.available);
+  const nextSource = useQuery({
+    queryKey: ['source', id, next?.id, 0],
+    enabled: autoNext && preloadEpisode === episode?.id && !!next,
+    queryFn: ({ signal }) =>
+      api<VideoSource>(`dramas/${encodeURIComponent(id)}/episodes/${next!.id}`, signal),
+    staleTime: 30_000,
+    retry: false,
+  });
   const changeEpisode = (episodeId: string) => {
+    setRefresh(0);
+    setPreloadEpisode('');
     setParams({ episode: episodeId }, { replace: true });
     const idx = drama?.episodes.findIndex((item) => item.id === episodeId) ?? 0;
     setRange(Math.floor(idx / 30));
@@ -77,10 +88,14 @@ export default function Player() {
                 ) : (
                   source.data && (
                     <MediaPlayer
-                      key={`${episode.id}:${refresh}`}
+                      key={id}
                       source={source.data}
+                      nextSource={
+                        autoNext && preloadEpisode === episode.id ? nextSource.data : undefined
+                      }
                       poster={drama.cover}
                       autoStart={!!params.get('episode')}
+                      onNearEnd={() => setPreloadEpisode(episode.id)}
                       onEnded={() => {
                         if (autoNext && next) changeEpisode(next.id);
                       }}
