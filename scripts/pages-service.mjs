@@ -108,8 +108,15 @@ if (action === 'install') {
 } else if (action === 'status') {
   for (const [name] of entries) {
     const text = launchctl(['print', `${domain}/com.pine.pages.${name}`], false);
+    const state = text.match(/state = ([^\n]+)/)?.[1];
     console.log(
-      `${name}: ${text ? text.match(/state = ([^\n]+)/)?.[1] || 'loaded' : 'not loaded'}`,
+      `${name}: ${
+        !text
+          ? 'not loaded'
+          : name === 'watchdog' && state !== 'running'
+            ? 'scheduled (checks every 60 seconds)'
+            : state || 'loaded'
+      }`,
     );
   }
   const state = join(root, '.data/pages-watchdog-state.json');

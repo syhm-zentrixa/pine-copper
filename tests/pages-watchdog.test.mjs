@@ -192,3 +192,60 @@ test('a newly recovered tunnel is not held back by an old URL deployment failure
   );
   assert.equal(state.status, 'deploying');
 });
+
+test('real HTTP timeout drives recovery, then publishing, without touching the live tunnel', async (t) => {
+  const { createServer } = await import('node:http');
+  const { once } = await import('node:events');
+  const { catalog } = await import('../scripts/pages-watchdog-runtime.mjs');
+  let tunnelHealthy = false;
+  const backend = createServer((_req, res) =>
+    res.end(JSON.stringify({ items: [{ id: 'fixture' }] })),
+  );
+  const tunnel = createServer((_req, res) => {
+    if (!tunnelHealthy) return; // Deliberately hang this test-only HTTP server.
+    res.setHeader('Access-Control-Allow-Origin', 'https://syhm-zentrixa.github.io');
+    res.end(JSON.stringify({ items: [{ id: 'fixture' }] }));
+  });
+  for (const server of [backend, tunnel]) {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+  }
+  const localOrigin = `http://127.0.0.1:${backend.address().port}`;
+  const tunnelOrigin = `http://127.0.0.1:${tunnel.address().port}`;
+  const f = fixture({
+    localOrigin,
+    tunnel: async () => ({ url: tunnelOrigin }),
+    catalog: (url, cors) => catalog(url, cors, { timeout: 100 }),
+  });
+  f.io.restart = async (name) => {
+    f.calls.push(['restart', name]);
+    tunnelHealthy = true;
+  };
+  let state = {};
+  for (let n = 0; n < 3; n++) {
+    state = await checkConnection(state, f.io);
+    f.advance();
+  }
+  assert.equal(state.status, 'tunnel-restarted');
+  state = await checkConnection(state, f.io);
+  assert.equal(state.status, 'deploying');
+  assert.deepEqual(
+    f.calls.filter(([op]) => op === 'dispatch'),
+    [['dispatch', tunnelOrigin]],
+  );
+  f.runs([
+    {
+      databaseId: 1,
+      status: 'completed',
+      conclusion: 'success',
+      updatedAt: new Date(f.io.now()).toISOString(),
+    },
+  ]);
+  state = await checkConnection(state, f.io);
+  assert.equal(state.status, 'healthy');
+  assert.equal(state.deployedUrl, tunnelOrigin);
+});

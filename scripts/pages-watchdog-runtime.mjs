@@ -65,9 +65,10 @@ async function fetchBody(url, { timeout = 10_000, limit = 2 * 1024 * 1024, heade
   }
   return { response, text: Buffer.concat(chunks).toString('utf8') };
 }
-async function catalog(base, cors) {
+export async function catalog(base, cors, { timeout = 10_000 } = {}) {
   try {
     const { response, text } = await fetchBody(`${base}/api/dramas?cursor=`, {
+      timeout,
       headers: { Origin: origin },
     });
     return (
