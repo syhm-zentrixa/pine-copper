@@ -10,7 +10,12 @@
     "dev:ui": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test:player": "node --test tests/player.test.mjs"
+    "test:player": "node --test tests/player.test.mjs",
+    "test:watchdog": "node --test tests/pages-watchdog.test.mjs",
+    "service:install": "node scripts/pages-service.mjs install",
+    "service:status": "node scripts/pages-service.mjs status",
+    "service:uninstall": "node scripts/pages-service.mjs uninstall",
+    "service:check": "node scripts/pages-watchdog-runtime.mjs --check"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.0",
