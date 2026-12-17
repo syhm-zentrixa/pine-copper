@@ -20,6 +20,7 @@ export interface VideoSource extends Episode {
   cover: string;
   url: string;
   duration: number;
+  audioTracks?: { language: string; label: string; url: string }[];
   subtitles: { language: string; label: string; url: string }[];
 }
 export interface Page {

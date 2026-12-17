@@ -245,3 +245,99 @@ test('PiP detected at ended pins the video even if the next source is still pend
   await ui.render({ source: episode(2) });
   assert.ok(ui.container.querySelector('video[aria-hidden="false"]') === video);
 });
+
+test('audio and subtitle menus expose tracks and preserve PiP and position when switching audio', async (t) => {
+  localStorage.removeItem('pine-audio');
+  localStorage.removeItem('pine-subtitle');
+  t.after(() => {
+    localStorage.removeItem('pine-audio');
+    localStorage.removeItem('pine-subtitle');
+  });
+  const ui = mount(t);
+  const source = {
+    ...episode(1),
+    audioTracks: [{ language: 'vi', label: 'Tiếng Việt', url: '/dubbed/1/vi' }],
+    subtitles: [{ language: 'vi', label: 'Tiếng Việt', url: '/subtitle-1.vtt' }],
+  };
+  await ui.render({ source, autoStart: false });
+  const video = ui.container.querySelector('video[aria-hidden="false"]');
+  video.webkitSetPresentationMode('picture-in-picture');
+  video.currentTime = 17.25;
+  Object.defineProperty(video, 'paused', { configurable: true, get: () => false });
+  Object.defineProperty(video, 'readyState', { configurable: true, get: () => 4 });
+  const [audio, subtitle] = ui.container.querySelectorAll('select');
+  assert.ok(audio.textContent.includes('Tiếng Việt'));
+  assert.equal(video.crossOrigin, 'anonymous');
+  assert.equal(video.querySelector('track').getAttribute('src'), '/subtitle-1.vtt');
+  await act(() => {
+    audio.value = 'vi';
+    audio.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  });
+  assert.ok(ui.container.querySelector('video[aria-hidden="false"]') === video);
+  assert.equal(video.getAttribute('src'), '/dubbed/1/vi');
+  video.currentTime = 0; // A real browser resets this while replacing the media resource.
+  await act(() => video.dispatchEvent(new dom.window.Event('loadedmetadata')));
+  assert.equal(video.currentTime, 17.25);
+  assert.equal(video.webkitPresentationMode, 'picture-in-picture');
+  const tracks = [
+    { language: 'vi', mode: 'disabled' },
+    { language: 'en', mode: 'showing' },
+  ];
+  Object.defineProperty(video, 'textTracks', { configurable: true, get: () => tracks });
+  await act(() => {
+    subtitle.value = 'vi';
+    subtitle.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  });
+  assert.equal(tracks[0].mode, 'showing');
+  assert.equal(tracks[1].mode, 'disabled');
+  await act(() => {
+    subtitle.value = 'off';
+    subtitle.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  });
+  assert.equal(tracks[0].mode, 'disabled');
+  assert.equal(localStorage.getItem('pine-audio'), 'vi');
+});
+
+test('dubbed selection is preloaded and retained for the next episode, with safe fallback when absent', async (t) => {
+  localStorage.setItem('pine-audio', 'vi');
+  t.after(() => localStorage.removeItem('pine-audio'));
+  const ui = mount(t, false);
+  const dubbed = (n) => ({
+    ...episode(n),
+    audioTracks: [{ language: 'vi', label: 'Tiếng Việt', url: `/dubbed/${n}/vi` }],
+  });
+  await ui.render({ source: dubbed(1), nextSource: dubbed(2) });
+  const prepared = ui.container.querySelector('video[aria-hidden="true"]');
+  assert.equal(prepared.getAttribute('src'), '/dubbed/2/vi');
+  await ui.render({ source: dubbed(2) });
+  assert.ok(ui.container.querySelector('video[aria-hidden="false"]') === prepared);
+  assert.equal(ui.container.querySelector('select').value, 'vi');
+  await ui.render({ source: episode(3) });
+  assert.equal(ui.container.querySelector('video').getAttribute('src'), '/episode-3.mp4');
+  assert.equal(ui.container.querySelector('select').value, 'original');
+});
+
+test('switching audio while paused does not resume playback', async (t) => {
+  localStorage.removeItem('pine-audio');
+  t.after(() => localStorage.removeItem('pine-audio'));
+  const ui = mount(t);
+  await ui.render({
+    source: {
+      ...episode(1),
+      audioTracks: [{ language: 'vi', label: 'Tiếng Việt', url: '/dubbed/1/vi' }],
+    },
+    autoStart: false,
+  });
+  const audio = ui.container.querySelector('select');
+  ui.calls.length = 0;
+  await act(() => {
+    audio.value = 'vi';
+    audio.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  });
+  const video = ui.container.querySelector('video');
+  await act(() => video.dispatchEvent(new dom.window.Event('loadeddata')));
+  assert.equal(
+    ui.calls.some(([op]) => op === 'play'),
+    false,
+  );
+});
